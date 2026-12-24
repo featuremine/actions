@@ -5,7 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 name: 'Utility action'
-description: 'Check if the PR is intended for release. Format code with clang linter and commit the changes.'
+description: 'Classify PRs, validate optional maintenance requests and format regular builds.'
 inputs:
   gh_token:
     description: 'Github token used to check release'
@@ -18,33 +18,80 @@ inputs:
     type: boolean
     required: false
     default: false
+  maintenance:
+    description: 'Enable CI/documentation maintenance PRs from dev to main'
+    required: false
+    default: 'false'
+  maintenance_platforms:
+    description: 'Comma-separated supported platforms for maintenance'
+    required: false
+    default: 'linux,macos,windows'
+  maintenance_paths:
+    description: 'Optional newline-separated exact paths within the shared allowlist'
+    required: false
+    default: ''
 outputs:
   release-check:
-    description: 'Boolean to check if the PR is a release'
-    value: ${{ steps.release-check.outputs.release }}
+    description: 'regular, release or maintenance'
+    value: ${{ steps.maintenance.outputs.mode || steps.release-check.outputs.release }}
+  release-tag:
+    description: 'Published tag for maintenance, empty otherwise'
+    value: ${{ steps.maintenance.outputs.release-tag }}
+  source-sha:
+    description: 'Tagged source commit for maintenance, empty for the normal checkout'
+    value: ${{ steps.maintenance.outputs.source-sha }}
+  artifact-prefix:
+    description: 'Maintenance artifact name without the platform suffix'
+    value: ${{ steps.maintenance.outputs.artifact-prefix }}
+  publish-missing:
+    description: 'Whether to stage maintenance assets for post-merge publication'
+    value: ${{ steps.maintenance.outputs.publish-missing || 'false' }}
+  build-linux:
+    description: 'Build Linux on regular and release PRs or when selected for maintenance'
+    value: ${{ steps.maintenance.outputs.build-linux || 'true' }}
+  build-windows:
+    description: 'Build Windows on regular and release PRs or when selected for maintenance'
+    value: ${{ steps.maintenance.outputs.build-windows || 'true' }}
+  build-macos:
+    description: 'Build macOS on release PRs or when selected for maintenance'
+    value: ${{ steps.maintenance.outputs.build-macos || (steps.release-check.outputs.release == 'release' && 'true' || 'false') }}
 runs:
   using: 'composite'
   steps:
   - uses: actions/checkout@v7
     with: 
       fetch-depth: 0
-      ref: ${{ github.event.pull_request.head.ref }}
+      ref: ${{ inputs.maintenance == 'true' && contains(github.event.pull_request.labels.*.name, 'maintenance') && github.sha || github.event.pull_request.head.ref }}
       token: ${{ inputs.utility_token }}
+
+  - name: Validate maintenance request
+    id: maintenance
+    if: inputs.maintenance == 'true'
+    shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.gh_token }}
+      GH_REPO: ${{ github.repository }}
+      MAINTENANCE_PLATFORMS: ${{ inputs.maintenance_platforms }}
+      MAINTENANCE_PATHS: ${{ inputs.maintenance_paths }}
+    run: python3 -I "$GITHUB_ACTION_PATH/../maintenance/plan.py"
 
   # Validate if format ready
   - name: Validate that last commit was not formatting commit
     id: formatted
+    if: steps.maintenance.outputs.mode != 'maintenance'
     run: if [ "$(git log -1 --pretty=format:%B)" == "Committing clang-format changes" ]; then echo "ready=true" | tee -a $GITHUB_OUTPUT; else echo "ready=false" | tee -a $GITHUB_OUTPUT; fi
     shell: bash
 
   # Install python wrappers for gh
   - name: Install PyGitHub
+    if: steps.maintenance.outputs.mode != 'maintenance'
     run: pip3 install PyGithub==1.58.0
     shell: bash
 
   # Detect release
   - name: Check if PR is release
     id: release-check
+    if: steps.maintenance.outputs.mode != 'maintenance'
     env: 
       GH_TOKEN: ${{ inputs.gh_token }}
       GIT_MERGE_BASE: ${{ github.base_ref }}
@@ -58,7 +105,7 @@ runs:
     shell: bash
 
   - uses: tsuyoshicho/action-mypy@v3
-    if: inputs.mypy == 'true'
+    if: steps.maintenance.outputs.mode != 'maintenance' && inputs.mypy == 'true'
 
   - name: Validate if clang format is required
     if: steps.formatted.outputs.ready == 'false'

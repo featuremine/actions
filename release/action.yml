@@ -5,7 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 name: 'Release action'
-description: 'Change a github release draft option to false'
+description: 'Publish a release draft or attach requested maintenance assets after merge.'
 inputs:
   gh_token:
     description: 'Github token used to upload package'
@@ -18,6 +18,26 @@ inputs:
     description: 'Destination repository to publish release'
     required: false
     default: ''
+  maintenance:
+    description: 'Enable CI/documentation maintenance PRs from dev to main'
+    required: false
+    default: 'false'
+  maintenance_platforms:
+    description: 'Comma-separated supported platforms for maintenance'
+    required: false
+    default: 'linux,macos,windows'
+  maintenance_paths:
+    description: 'Optional newline-separated exact paths within the shared allowlist'
+    required: false
+    default: ''
+  maintenance_workflow:
+    description: 'Filename of the workflow that builds maintenance artifacts'
+    required: false
+    default: 'cmake-pr.yml'
+  maintenance_assets:
+    description: 'JSON map of platforms to exact asset basenames containing {version}'
+    required: false
+    default: '{}'
 outputs:
   draft-check:
     description: 'Boolean to check if the release draft exists'
@@ -30,12 +50,27 @@ runs:
     with: 
       fetch-depth: 0
 
+  - name: Publish missing maintenance assets
+    id: maintenance
+    if: inputs.maintenance == 'true' && github.event.pull_request.merged == true
+    shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.gh_token }}
+      GH_REPO: ${{ github.repository }}
+      MAINTENANCE_PLATFORMS: ${{ inputs.maintenance_platforms }}
+      MAINTENANCE_PATHS: ${{ inputs.maintenance_paths }}
+      MAINTENANCE_WORKFLOW: ${{ inputs.maintenance_workflow }}
+      MAINTENANCE_ASSETS: ${{ inputs.maintenance_assets }}
+    run: python3 "$GITHUB_ACTION_PATH/../maintenance/publish.py"
+
   - name: Install PyGitHub
+    if: steps.maintenance.outputs.mode != 'maintenance'
     run: pip3 install PyGithub==1.58.0
     shell: bash
 
   - name: Check if draft exists
     id: draft-check
+    if: steps.maintenance.outputs.mode != 'maintenance'
     env: 
       GH_TOKEN: ${{ inputs.gh_token }}
       GIT_MERGE_BASE: ${{ github.base_ref }}

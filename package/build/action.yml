@@ -48,6 +48,10 @@ inputs:
     description: 'Build extra options'
     required: false
     default: ''
+  maintenance_source:
+    description: 'Optional source-sha from utility. Require that checkout and disable direct publication.'
+    required: false
+    default: ''
   upload:
     description: 'Upload package and docs to github release'
     type: boolean
@@ -60,6 +64,18 @@ inputs:
 runs:
   using: 'composite'
   steps:
+  - name: Verify maintenance source and upload policy
+    if: inputs.maintenance_source != ''
+    shell: bash
+    env:
+      EXPECTED_SOURCE: ${{ inputs.maintenance_source }}
+      UPLOAD: ${{ inputs.upload }}
+    run: |
+      if [[ "$UPLOAD" != "false" || "$(git rev-parse HEAD)" != "$EXPECTED_SOURCE" ]]; then
+        echo "::error::Maintenance builds require the tagged source commit and upload: false"
+        exit 1
+      fi
+
   - uses: de-vri-es/setup-git-credentials@v2.0.10
     if: ${{ inputs.git_credentials_url != '' }}
     with:

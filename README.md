@@ -1,6 +1,13 @@
 # actions
 common Featuremine github actions
 
+## Release maintenance
+
+[Maintenance builds](maintenance/README.md) let a project merge CI and documentation
+changes without a version bump, select platforms to rebuild from a published tag,
+and optionally add missing GitHub release assets after merge. Maintenance is
+disabled by default.
+
 ## macOS signing and notarization
 
 See the [macOS actions guide](macos/README.md) for reusable Developer ID signing
