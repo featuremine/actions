@@ -36,23 +36,6 @@ with Bash, CMake and a suitable native build tool on PATH.
 
 ## building containers
 
-Building container with inline cache
-
-```bash
-docker buildx build \
-  --build-arg BUILDKIT_INLINE_CACHE=1 \
-  --cache-from public.ecr.aws/p0w8t0l8/ci-hosted-gh-rocky8-cmake3.24-gcc13.2.0:latest \
-  -f hosted-gh-rocky8-cmake3.24-gcc13.2.0.docker \
-  -t public.ecr.aws/p0w8t0l8/ci-hosted-gh-rocky8-cmake3.24-gcc13.2.0:latest .
-```
-
-Push container
-
-```bash
-docker buildx build \
-  --build-arg BUILDKIT_INLINE_CACHE=1 \
-  --cache-from public.ecr.aws/p0w8t0l8/ci-hosted-gh-rocky8-cmake3.24-gcc13.2.0:latest \
-  -f hosted-gh-rocky8-cmake3.24-gcc13.2.0.docker \
-  -t public.ecr.aws/p0w8t0l8/ci-hosted-gh-rocky8-cmake3.24-gcc13.2.0:latest \
-  --push .
-```
+Maintain the runner Dockerfiles in `assets/ci/images/` in
+`featuremine/ansible-playbooks`. See the
+[runner image build and publish instructions](https://github.com/featuremine/ansible-playbooks/blob/main/assets/ci/README.md#build-and-publish-an-image).
