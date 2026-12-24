@@ -34,7 +34,8 @@ class Version(object):
         return '.'.join([str(x) for x in self._numbers])
 
 def version():
-    return Version(list(open('VERSION'))[0].strip())
+    with open('VERSION') as source:
+        return Version(source.readline().strip())
 
 def version_check():
     res = subprocess.run(['git', 'diff', f'origin/{os.getenv("GIT_MERGE_BASE")}', '--', 'VERSION'], capture_output=True)

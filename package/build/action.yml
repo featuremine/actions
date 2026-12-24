@@ -18,8 +18,16 @@ inputs:
     description: 'Customize the CMake build type (Release, Debug, RelWithDebInfo, etc.)'
     required: false
     default: 'Release'
+  cmake_version:
+    description: 'CMake version to install; empty uses the installed CMake'
+    required: false
+    default: ''
+  cmake_generator:
+    description: 'CMake generator; empty uses the default generator'
+    required: false
+    default: ''
   jobs:
-    description: '-j option to pass to Cmake'
+    description: 'Maximum number of parallel build jobs'
     required: false
     default: 2
   cpack:
@@ -40,6 +48,10 @@ inputs:
     description: 'Build extra options'
     required: false
     default: ''
+  maintenance_source:
+    description: 'Optional source-sha from utility. Require that checkout and disable direct publication.'
+    required: false
+    default: ''
   upload:
     description: 'Upload package and docs to github release'
     type: boolean
@@ -52,13 +64,49 @@ inputs:
 runs:
   using: 'composite'
   steps:
+  - name: Verify maintenance source and upload policy
+    if: inputs.maintenance_source != ''
+    shell: bash
+    env:
+      EXPECTED_SOURCE: ${{ inputs.maintenance_source }}
+      UPLOAD: ${{ inputs.upload }}
+    run: |
+      if [[ "$UPLOAD" != "false" || "$(git rev-parse HEAD)" != "$EXPECTED_SOURCE" ]]; then
+        echo "::error::Maintenance builds require the tagged source commit and upload: false"
+        exit 1
+      fi
+
   - uses: de-vri-es/setup-git-credentials@v2.0.10
     if: ${{ inputs.git_credentials_url != '' }}
     with:
       credentials: ${{ inputs.git_credentials_url }}
 
+  - name: Install requested CMake
+    if: inputs.cmake_version != ''
+    env:
+      CMAKE_VERSION: ${{ inputs.cmake_version }}
+    run: |
+      python_command=python3
+      if [[ "$RUNNER_OS" == 'Windows' ]]; then
+        python_command=python
+      fi
+      "$python_command" -m pip install "cmake==$CMAKE_VERSION"
+    shell: bash
+
+  - name: Install Windows wheel build requirements
+    if: runner.os == 'Windows' && inputs.wheel == 'true'
+    run: python -m pip install setuptools wheel
+    shell: bash
+
   - name: Install Python requirements
-    run: for REQ in $(find . -name "*requirements*.txt" 2>/dev/null); do python3 -m pip install -r ${REQ}; done
+    run: |
+      python_command=python3
+      if [[ "$RUNNER_OS" == 'Windows' ]]; then
+        python_command=python
+      fi
+      while IFS= read -r -d '' requirement; do
+        "$python_command" -m pip install -r "$requirement"
+      done < <(find . -name '*requirements*.txt' -print0)
     shell: bash
 
   - name: Install build requirements
@@ -87,56 +135,53 @@ runs:
     shell: bash
 
   - name: Configure ${{ github.event.repository.name }} CMake
-    if: runner.os == 'Windows'
     env:
       GH_TOKEN: ${{ inputs.gh_token }}
-    run: >
-      cmake -B ${{ env.workspace }}/build
-      -A x64
-      -DBUILD_TESTING=ON
-      -DBUILD_WHEEL=$(if [[ ${{ inputs.wheel }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_API_DOCS=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_DOCUMENTATION=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_DOCUMENTATION_FORCE=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DCMAKE_BUILD_TYPE=${{ inputs.build_type }}
-      -DOPENSSL_ROOT_DIR='C:/Program Files/OpenSSL'
-      ${{ inputs.extra_options }}
-    shell: bash
-
-  - name: Configure ${{ github.event.repository.name }} CMake
-    if: runner.os != 'Windows'
-    env:
-      GH_TOKEN: ${{ inputs.gh_token }}
-    run: >
-      cmake -B ${{env.workspace}}/build 
-      -DBUILD_TESTING=ON
-      -DBUILD_WHEEL=$(if [[ ${{ inputs.wheel }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_API_DOCS=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_DOCUMENTATION=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DBUILD_DOCUMENTATION_FORCE=$(if [[ ${{ inputs.docs }} == 'true' ]]; then echo ON; else echo OFF; fi)
-      -DCMAKE_BUILD_TYPE=${{ inputs.build_type }}
-      -DOPENSSL_ROOT_DIR=/usr/local/opt/openssl@1.1
-      ${{ inputs.extra_options }}
-    shell: bash
-    
-  - name: Build ${{ github.event.repository.name }}
-    if: runner.os == 'Windows'
-    env:
-      GH_TOKEN: ${{ inputs.gh_token }}
-    run: cmake --build ${{env.workspace}}/build --config ${{ inputs.build_type }} -- -maxcpucount:${{ inputs.jobs }}
+      BUILD_TYPE: ${{ inputs.build_type }}
+      GENERATOR: ${{ inputs.cmake_generator }}
+      BUILD_WHEEL: ${{ inputs.wheel }}
+      BUILD_DOCS: ${{ inputs.docs }}
+    run: |
+      generator_args=()
+      if [[ -n "$GENERATOR" ]]; then
+        generator_args+=(-G "$GENERATOR")
+      fi
+      if [[ "$RUNNER_OS" == 'Windows' ]]; then
+        if [[ -z "$GENERATOR" || "$GENERATOR" == 'Visual Studio '* ]]; then
+          generator_args+=(-A x64)
+        fi
+        openssl_root='C:/Program Files/OpenSSL'
+      else
+        openssl_root=/usr/local/opt/openssl@1.1
+      fi
+      wheel=OFF
+      docs=OFF
+      if [[ "$BUILD_WHEEL" == 'true' ]]; then wheel=ON; fi
+      if [[ "$BUILD_DOCS" == 'true' ]]; then docs=ON; fi
+      cmake -S "$workspace" -B "$workspace/build" "${generator_args[@]}" \
+        -DBUILD_TESTING=ON \
+        -DBUILD_WHEEL="$wheel" \
+        -DBUILD_API_DOCS="$docs" \
+        -DBUILD_DOCUMENTATION="$docs" \
+        -DBUILD_DOCUMENTATION_FORCE="$docs" \
+        -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+        -DOPENSSL_ROOT_DIR="$openssl_root" \
+        ${{ inputs.extra_options }}
     shell: bash
 
   - name: Build ${{ github.event.repository.name }}
-    if: runner.os != 'Windows'
     env:
       GH_TOKEN: ${{ inputs.gh_token }}
-    run: cmake --build ${{env.workspace}}/build --config ${{ inputs.build_type }} -- -j${{ inputs.jobs }}
+      BUILD_TYPE: ${{ inputs.build_type }}
+      JOBS: ${{ inputs.jobs }}
+    run: cmake --build "$workspace/build" --config "$BUILD_TYPE" --parallel "$JOBS"
     shell: bash
 
   - name: Test ${{ github.event.repository.name }} with ctest
     env:
       GH_TOKEN: ${{ inputs.gh_token }}
-    run: cd ${{env.workspace}}/build && ctest --extra-verbose -C ${{ inputs.build_type }}
+      BUILD_TYPE: ${{ inputs.build_type }}
+    run: ctest --test-dir "$workspace/build" -C "$BUILD_TYPE" --output-on-failure
     shell: bash
 
   - name: Fix permissions for repository directory
